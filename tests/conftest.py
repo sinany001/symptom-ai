@@ -13,6 +13,9 @@ sys.path.insert(0, str(ROOT))
 os.environ["DB_NAME"] = os.getenv("TEST_DB_NAME", "symptom_ai_test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-" + "x" * 32)
 os.environ["LOGIN_MAX_FAILURES"] = "5"
+os.environ["MIN_SYMPTOMS_FOR_CLASSIFICATION"] = "3"
+
+DEFAULT_PROFILE = {"age": 30, "sex": "female", "height_cm": 165, "weight_kg": 60}
 
 
 def _ensure_test_database():
@@ -69,11 +72,16 @@ def client(database):
 
 @pytest.fixture
 def register_and_login(client):
-    def _create(email="alice@example.com", password="Password123", name="Alice"):
-        response = client.post(
-            "/register",
-            json={"name": name, "email": email, "password": password},
-        )
+    def _create(
+        email="alice@example.com",
+        password="Password123",
+        name="Alice",
+        profile=DEFAULT_PROFILE,
+    ):
+        payload = {"name": name, "email": email, "password": password}
+        if profile:
+            payload.update(profile)
+        response = client.post("/register", json=payload)
         assert response.status_code == 201, response.text
         response = client.post(
             "/login", json={"email": email, "password": password}

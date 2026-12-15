@@ -6,6 +6,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import joblib
 import numpy as np
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from passlib.context import CryptContext
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from psycopg2.extras import RealDictCursor
 
 
@@ -26,7 +27,7 @@ load_dotenv()
 
 from ai_agent import extract_symptom_information  # noqa: E402
 from database import database_available, db_connection, init_db  # noqa: E402
-from risk_assessment import assess_risk  # noqa: E402
+from risk_assessment import assess_risk, bmi_category, calculate_bmi  # noqa: E402
 from symptom_extractor import extract_symptoms  # noqa: E402
 
 
@@ -76,6 +77,15 @@ _login_lock = threading.Lock()
 LOW_CONFIDENCE_THRESHOLD = 0.0
 INSUFFICIENT_INFORMATION = "Insufficient information"
 
+# One or two symptoms are not enough to suggest a condition; the model is
+# only asked for a class when at least this many distinct symptoms are
+# recognised. Risk guidance is still given for any number of symptoms.
+MIN_SYMPTOMS_FOR_CLASSIFICATION = int(
+    os.getenv("MIN_SYMPTOMS_FOR_CLASSIFICATION", 3)
+)
+
+PROFILE_FIELDS = ("age", "sex", "height_cm", "weight_kg")
+
 DISCLAIMER = (
     "This is an experimental dataset-based classification, not a "
     "medical diagnosis. The model has not been clinically validated."
@@ -116,7 +126,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -151,10 +161,46 @@ async def database_error_handler(request: Request, error):
     )
 
 
+def check_bmi_plausible(height_cm, weight_kg):
+    bmi = calculate_bmi(height_cm, weight_kg)
+    if bmi is not None and not 7 <= bmi <= 100:
+        raise ValueError(
+            "Height and weight give an implausible BMI; please check "
+            "that height is in centimetres and weight in kilograms."
+        )
+
+
+class ProfileRequest(BaseModel):
+    age: int = Field(ge=0, le=120)
+    sex: Literal["female", "male", "other"]
+    height_cm: float = Field(ge=40, le=250)
+    weight_kg: float = Field(ge=2, le=350)
+
+    @model_validator(mode="after")
+    def validate_bmi(self):
+        check_bmi_plausible(self.height_cm, self.weight_kg)
+        return self
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr = Field(max_length=254)
     password: str = Field(min_length=8, max_length=72)
+    # Optional at registration; required before the first analysis.
+    age: int | None = Field(None, ge=0, le=120)
+    sex: Literal["female", "male", "other"] | None = None
+    height_cm: float | None = Field(None, ge=40, le=250)
+    weight_kg: float | None = Field(None, ge=2, le=350)
+
+    @model_validator(mode="after")
+    def validate_profile(self):
+        given = [getattr(self, field) is not None for field in PROFILE_FIELDS]
+        if any(given) and not all(given):
+            raise ValueError(
+                "Provide all of age, sex, height and weight, or none of them."
+            )
+        check_bmi_plausible(self.height_cm, self.weight_kg)
+        return self
 
     @field_validator("name")
     @classmethod
@@ -227,7 +273,10 @@ def get_current_user(
     with db_connection() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
-                "SELECT id, name, email FROM users WHERE id = %s",
+                """
+                SELECT id, name, email, age, sex, height_cm, weight_kg
+                FROM users WHERE id = %s
+                """,
                 (user_id,),
             )
             user = cursor.fetchone()
@@ -239,6 +288,25 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return dict(user)
+
+
+def public_user(user: dict) -> dict:
+    """User data returned to the client, with derived BMI fields."""
+    bmi = calculate_bmi(user.get("height_cm"), user.get("weight_kg"))
+    return {
+        "id": user["id"],
+        "name": user["name"],
+        "email": user["email"],
+        "age": user.get("age"),
+        "sex": user.get("sex"),
+        "height_cm": user.get("height_cm"),
+        "weight_kg": user.get("weight_kg"),
+        "bmi": bmi,
+        "bmi_category": bmi_category(bmi),
+        "profile_complete": all(
+            user.get(field) is not None for field in PROFILE_FIELDS
+        ),
+    }
 
 
 def _client_key(request: Request, email: str) -> str:
@@ -267,19 +335,25 @@ def classify(text: str, detected_symptoms: list[str]) -> dict:
 
     candidates = [format_label(str(pipeline.classes_[i])) for i in order]
 
-    # Without any recognised symptom and with a low score, the label is
-    # effectively arbitrary (e.g. for "asdf qwerty"), so do not show one.
-    if low_confidence and not detected_symptoms:
+    # One or two symptoms (or random text) are not enough to suggest a
+    # condition, so no class is shown in that case.
+    if len(detected_symptoms) < MIN_SYMPTOMS_FOR_CLASSIFICATION:
         return {
             "classification": INSUFFICIENT_INFORMATION,
             "top_classifications": [],
             "low_confidence": True,
+            "insufficient_reason": (
+                f"{len(detected_symptoms)} recognised symptom(s); at least "
+                f"{MIN_SYMPTOMS_FOR_CLASSIFICATION} are needed for a "
+                "classification."
+            ),
         }
 
     return {
         "classification": candidates[0],
         "top_classifications": candidates,
         "low_confidence": low_confidence,
+        "insufficient_reason": None,
     }
 
 
@@ -310,17 +384,25 @@ def register(request: RegisterRequest):
             with conn.cursor() as cursor:
                 cursor.execute(
                     """
-                    INSERT INTO users (name, email, password_hash)
-                    VALUES (%s, %s, %s)
-                    RETURNING id, name, email
+                    INSERT INTO users (
+                        name, email, password_hash,
+                        age, sex, height_cm, weight_kg
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id, name, email, age, sex, height_cm, weight_kg
                     """,
                     (
                         request.name,
                         str(request.email).lower(),
                         password_hash,
+                        request.age,
+                        request.sex,
+                        request.height_cm,
+                        request.weight_kg,
                     ),
                 )
-                user = cursor.fetchone()
+                columns = [column.name for column in cursor.description]
+                user = dict(zip(columns, cursor.fetchone()))
     except psycopg2.errors.UniqueViolation:
         raise HTTPException(
             status_code=409,
@@ -329,7 +411,7 @@ def register(request: RegisterRequest):
 
     return {
         "message": "User registered successfully.",
-        "user": {"id": user[0], "name": user[1], "email": user[2]},
+        "user": public_user(user),
     }
 
 
@@ -352,7 +434,8 @@ def login(request: LoginRequest, http_request: Request):
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
                 """
-                SELECT id, name, email, password_hash
+                SELECT id, name, email, password_hash,
+                       age, sex, height_cm, weight_kg
                 FROM users
                 WHERE email = %s
                 """,
@@ -380,17 +463,40 @@ def login(request: LoginRequest, http_request: Request):
         "access_token": token,
         "token_type": "bearer",
         "expires_in": TOKEN_MAX_AGE_SECONDS,
-        "user": {
-            "id": user["id"],
-            "name": user["name"],
-            "email": user["email"],
-        },
+        "user": public_user(user),
     }
 
 
 @app.get("/me")
 def me(user: dict = Depends(get_current_user)):
-    return user
+    return public_user(user)
+
+
+@app.put("/profile")
+def update_profile(
+    request: ProfileRequest,
+    user: dict = Depends(get_current_user),
+):
+    with db_connection() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                UPDATE users
+                SET age = %s, sex = %s, height_cm = %s, weight_kg = %s
+                WHERE id = %s
+                RETURNING id, name, email, age, sex, height_cm, weight_kg
+                """,
+                (
+                    request.age,
+                    request.sex,
+                    request.height_cm,
+                    request.weight_kg,
+                    user["id"],
+                ),
+            )
+            updated = cursor.fetchone()
+
+    return public_user(dict(updated))
 
 
 @app.post("/predict")
@@ -398,6 +504,16 @@ def predict(
     request: SymptomRequest,
     user: dict = Depends(get_current_user),
 ):
+    profile = public_user(user)
+    if not profile["profile_complete"]:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Please complete your profile (age, sex, height and weight) "
+                "before analysing symptoms."
+            ),
+        )
+
     user_input = request.symptoms
 
     detected_symptoms = extract_symptoms(user_input)
@@ -405,16 +521,19 @@ def predict(
     # The Stage 5 pipeline performs TF-IDF transformation and classification.
     result = classify(user_input, detected_symptoms)
 
-    risk_result = assess_risk(detected_symptoms, user_input)
+    # The classifier is text-only; age, sex and BMI are used by the
+    # rule-based risk assessment.
+    risk_result = assess_risk(detected_symptoms, user_input, profile)
 
     with db_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 """
                 INSERT INTO analyses (
-                    user_id, symptoms, classification, risk_level, risk_message
+                    user_id, symptoms, classification, risk_level, risk_message,
+                    age, sex, height_cm, weight_kg, bmi
                 )
-                VALUES (%s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, created_at
                 """,
                 (
@@ -423,6 +542,11 @@ def predict(
                     result["classification"],
                     risk_result["level"],
                     risk_result["message"],
+                    profile["age"],
+                    profile["sex"],
+                    profile["height_cm"],
+                    profile["weight_kg"],
+                    profile["bmi"],
                 ),
             )
             analysis_id, created_at = cursor.fetchone()
@@ -432,9 +556,16 @@ def predict(
         "created_at": created_at,
         "input": user_input,
         "detected_symptoms": detected_symptoms,
+        "symptom_count": len(detected_symptoms),
+        "min_symptoms_for_classification": MIN_SYMPTOMS_FOR_CLASSIFICATION,
         **result,
         "risk_level": risk_result["level"],
         "risk_message": risk_result["message"],
+        "risk_factors": risk_result["risk_factors"],
+        "profile": {
+            field: profile[field]
+            for field in (*PROFILE_FIELDS, "bmi", "bmi_category")
+        },
         "disclaimer": DISCLAIMER,
     }
 
@@ -455,7 +586,8 @@ def analysis_history(
             cursor.execute(
                 """
                 SELECT id, symptoms, classification, risk_level,
-                       risk_message, created_at
+                       risk_message, age, sex, height_cm, weight_kg, bmi,
+                       created_at
                 FROM analyses
                 WHERE user_id = %s
                 ORDER BY created_at DESC, id DESC

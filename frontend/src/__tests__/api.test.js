@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  parseProfile,
   apiRequest,
   formatErrorDetail,
   validatePassword,
@@ -103,5 +104,25 @@ describe("apiRequest", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error.status).toBe(0);
     expect(error.message).toContain("Cannot reach");
+  });
+});
+
+describe("parseProfile", () => {
+  const valid = { age: "30", sex: "female", height_cm: "165", weight_kg: "60" };
+
+  it("converts a valid form to numbers", () => {
+    expect(parseProfile(valid)).toEqual({
+      error: "",
+      profile: { age: 30, sex: "female", height_cm: 165, weight_kg: 60 },
+    });
+  });
+
+  it("rejects missing or out-of-range values", () => {
+    expect(parseProfile({ ...valid, age: "" }).error).toMatch(/Age/);
+    expect(parseProfile({ ...valid, age: "12.5" }).error).toMatch(/Age/);
+    expect(parseProfile({ ...valid, sex: "" }).error).toMatch(/sex/);
+    expect(parseProfile({ ...valid, height_cm: "1.65" }).error).toMatch(/Height/);
+    expect(parseProfile({ ...valid, weight_kg: "400" }).error).toMatch(/Weight/);
+    expect(parseProfile({ ...valid, height_cm: "45", weight_kg: "300" }).error).toMatch(/check/);
   });
 });

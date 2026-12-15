@@ -92,3 +92,54 @@ export function validatePassword(password) {
 export function formatSymptom(symptom) {
   return symptom.replaceAll("_", " ");
 }
+
+export const SEX_OPTIONS = [
+  { value: "female", label: "Female" },
+  { value: "male", label: "Male" },
+  { value: "other", label: "Other" },
+];
+
+export const EMPTY_PROFILE = { age: "", sex: "", height_cm: "", weight_kg: "" };
+
+// Mirrors the backend ProfileRequest rules. Returns an error message
+// or "" and the numeric profile ready to send.
+export function parseProfile(form) {
+  const age = Number(form.age);
+  const height = Number(form.height_cm);
+  const weight = Number(form.weight_kg);
+
+  if (form.age === "" || !Number.isInteger(age) || age < 0 || age > 120) {
+    return { error: "Age must be a whole number between 0 and 120." };
+  }
+  if (!SEX_OPTIONS.some((option) => option.value === form.sex)) {
+    return { error: "Please select your sex." };
+  }
+  if (form.height_cm === "" || !(height >= 40 && height <= 250)) {
+    return { error: "Height must be between 40 and 250 cm." };
+  }
+  if (form.weight_kg === "" || !(weight >= 2 && weight <= 350)) {
+    return { error: "Weight must be between 2 and 350 kg." };
+  }
+  const bmi = weight / (height / 100) ** 2;
+  if (bmi < 7 || bmi > 100) {
+    return { error: "Please check your height (cm) and weight (kg)." };
+  }
+
+  return {
+    error: "",
+    profile: { age, sex: form.sex, height_cm: height, weight_kg: weight },
+  };
+}
+
+export function profileToForm(user) {
+  return {
+    age: user?.age ?? "",
+    sex: user?.sex ?? "",
+    height_cm: user?.height_cm ?? "",
+    weight_kg: user?.weight_kg ?? "",
+  };
+}
+
+export function formatSex(value) {
+  return SEX_OPTIONS.find((option) => option.value === value)?.label || "–";
+}

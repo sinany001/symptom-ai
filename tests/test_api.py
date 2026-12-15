@@ -180,11 +180,13 @@ def test_predict_returns_classification_and_persists(client, register_and_login)
     headers = register_and_login()
     response = client.post(
         "/predict",
-        json={"symptoms": "I have a skin rash and severe itching on my arms"},
+        json={"symptoms": "I have a skin rash, severe itching on my arms and dry skin"},
         headers=headers,
     )
     assert response.status_code == 200, response.text
     body = response.json()
+    assert body["symptom_count"] == 3
+    assert body["insufficient_reason"] is None
     assert body["classification"]
     assert body["classification"] != "Insufficient information"
     assert len(body["top_classifications"]) == 3
@@ -202,11 +204,11 @@ def test_predict_training_style_text_is_confident(client, register_and_login):
     headers = register_and_login()
     response = client.post(
         "/predict",
-        json={"symptoms": "The patient reports: hip pain, elbow pain, knee swelling, leg swelling, shoulder stiffness or tightness."},
+        json={"symptoms": "The patient reports: skin rash, itching, dry skin, scaly patches, joint pain."},
         headers=headers,
     )
     body = response.json()
-    assert body["classification"] == "Bursitis"
+    assert body["classification"] == "Psoriasis"
     assert body["low_confidence"] is False
 
 
@@ -220,6 +222,8 @@ def test_predict_high_risk_symptoms(client, register_and_login):
     body = response.json()
     assert body["risk_level"] == "HIGH"
     assert {"chest_pain", "breathing_difficulty"} <= set(body["detected_symptoms"])
+    # Two symptoms still get risk guidance, but no disease class.
+    assert body["classification"] == "Insufficient information"
 
 
 def test_predict_turkish_input(client, register_and_login):
@@ -364,3 +368,125 @@ def test_database_outage_returns_503(client):
     assert response.status_code == 503
     assert "database" in response.json()["detail"].lower()
     assert health.json()["database"] == "unavailable"
+
+
+# ---------- minimum symptoms ----------
+
+def test_one_or_two_symptoms_are_not_classified(client, register_and_login):
+    headers = register_and_login()
+    for text, count in [("I have a headache", 1), ("I have a headache and a fever", 2)]:
+        body = client.post("/predict", json={"symptoms": text}, headers=headers).json()
+        assert body["symptom_count"] == count
+        assert body["classification"] == "Insufficient information"
+        assert body["top_classifications"] == []
+        assert "at least 3" in body["insufficient_reason"]
+        assert body["risk_level"] in {"LOW", "MEDIUM", "HIGH"}
+
+
+def test_three_symptoms_are_classified(client, register_and_login):
+    headers = register_and_login()
+    body = client.post(
+        "/predict",
+        json={"symptoms": "I have a headache, a fever and a cough"},
+        headers=headers,
+    ).json()
+    assert body["symptom_count"] == 3
+    assert body["classification"] != "Insufficient information"
+    assert len(body["top_classifications"]) == 3
+
+
+# ---------- health profile ----------
+
+def test_register_returns_profile_with_bmi(client):
+    response = client.post(
+        "/register",
+        json={
+            "name": "Carol", "email": "carol@example.com", "password": "Password123",
+            "age": 40, "sex": "male", "height_cm": 180, "weight_kg": 81,
+        },
+    )
+    assert response.status_code == 201
+    user = response.json()["user"]
+    assert user["bmi"] == 25.0
+    assert user["bmi_category"] == "Overweight"
+    assert user["profile_complete"] is True
+
+
+def test_register_profile_validation(client):
+    base = {"name": "Carol", "email": "carol@example.com", "password": "Password123"}
+    bad_profiles = [
+        {"age": 30},  # partial profile
+        {"age": -1, "sex": "male", "height_cm": 180, "weight_kg": 80},
+        {"age": 121, "sex": "male", "height_cm": 180, "weight_kg": 80},
+        {"age": 30, "sex": "x", "height_cm": 180, "weight_kg": 80},
+        {"age": 30, "sex": "male", "height_cm": 1.8, "weight_kg": 80},  # metres
+        {"age": 30, "sex": "male", "height_cm": 300, "weight_kg": 80},
+        {"age": 30, "sex": "male", "height_cm": 45, "weight_kg": 300},  # BMI
+    ]
+    for profile in bad_profiles:
+        response = client.post("/register", json={**base, **profile})
+        assert response.status_code == 422, profile
+
+
+def test_predict_requires_complete_profile(client, register_and_login):
+    headers = register_and_login(profile=None)
+    me = client.get("/me", headers=headers).json()
+    assert me["profile_complete"] is False
+
+    response = client.post(
+        "/predict", json={"symptoms": "I have a headache"}, headers=headers
+    )
+    assert response.status_code == 400
+    assert "profile" in response.json()["detail"].lower()
+
+
+def test_update_profile(client, register_and_login):
+    headers = register_and_login(profile=None)
+    response = client.put(
+        "/profile",
+        json={"age": 70, "sex": "female", "height_cm": 160, "weight_kg": 80},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["profile_complete"] is True
+    assert body["bmi"] == 31.2
+    assert body["bmi_category"] == "Obesity"
+    assert client.get("/me", headers=headers).json()["age"] == 70
+
+    bad = client.put("/profile", json={"age": 70}, headers=headers)
+    assert bad.status_code == 422
+    assert client.put("/profile", json={}).status_code == 401
+
+
+def test_profile_changes_risk_and_is_saved_with_analysis(client, register_and_login):
+    young = register_and_login()
+    older = register_and_login(
+        email="old@example.com",
+        profile={"age": 72, "sex": "male", "height_cm": 175, "weight_kg": 95},
+    )
+    text = "I have a rash and itching"
+
+    young_body = client.post("/predict", json={"symptoms": text}, headers=young).json()
+    older_body = client.post("/predict", json={"symptoms": text}, headers=older).json()
+
+    assert young_body["risk_level"] == "LOW"
+    assert older_body["risk_level"] == "MEDIUM"
+    assert any("65" in note for note in older_body["risk_factors"])
+    assert any("obesity" in note.lower() for note in older_body["risk_factors"])
+    assert older_body["profile"]["bmi"] == 31.0
+
+    saved = client.get("/analyses", headers=older).json()["analyses"][0]
+    assert saved["age"] == 72
+    assert saved["sex"] == "male"
+    assert saved["bmi"] == 31.0
+
+
+def test_infant_with_fever_is_high_risk(client, register_and_login):
+    headers = register_and_login(
+        profile={"age": 0, "sex": "female", "height_cm": 70, "weight_kg": 8}
+    )
+    body = client.post(
+        "/predict", json={"symptoms": "My baby has a fever"}, headers=headers
+    ).json()
+    assert body["risk_level"] == "HIGH"

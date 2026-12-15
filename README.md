@@ -4,7 +4,8 @@ SymptomAI is an educational graduation-project prototype for symptom text classi
 
 - a **Stage 5 TF-IDF + LinearSVC** scikit-learn pipeline (54 classes),
 - a rule-based **symptom extractor** (English and basic Turkish, with negation handling),
-- a rule-based **risk assessment** layer (LOW / MEDIUM / HIGH, with red-flag and crisis rules),
+- a rule-based **risk assessment** layer (LOW / MEDIUM / HIGH, with red-flag and crisis rules) that also uses the user's **age, sex, height and weight**,
+- a **minimum-symptom rule**: one or two symptoms are never enough for a model classification (at least 3 recognised symptoms are required),
 - a **FastAPI** backend with token authentication,
 - **PostgreSQL** storage for users and analysis history,
 - a **React + Vite** frontend,
@@ -148,10 +149,11 @@ npm run build   # production build
 |---|---|---|---|
 | GET | `/` | – | API information |
 | GET | `/health` | – | Model and database status |
-| POST | `/register` | – | Create account (201). Password: 8–72 bytes, at least one letter and one number |
+| POST | `/register` | – | Create account (201). Password: 8–72 bytes, at least one letter and one number. Optional profile: `age`, `sex`, `height_cm`, `weight_kg` (all or none) |
 | POST | `/login` | – | Returns a bearer token (valid 24 h). Rate-limited after 5 failed attempts per email/IP in 15 min (429) |
-| GET | `/me` | Bearer | Current user |
-| POST | `/predict` | Bearer | Classification, top-3 classes, low-confidence flag, detected symptoms, risk guidance; saved to history |
+| GET | `/me` | Bearer | Current user with profile, `bmi`, `bmi_category`, `profile_complete` |
+| PUT | `/profile` | Bearer | Set age (0–120), sex (`female`/`male`/`other`), height (40–250 cm), weight (2–350 kg) |
+| POST | `/predict` | Bearer | Requires a complete profile (400 otherwise). Classification (only with ≥3 symptoms), top-3 classes, low-confidence flag, detected symptoms, profile-aware risk guidance and risk factors; saved to history with a profile snapshot |
 | GET | `/analyses?limit=&offset=` | Bearer | Paginated history (`limit` 1–100, default 50) with `total` |
 | DELETE | `/analyses/{id}` | Bearer | Delete one of your own analyses (204; 404 if not yours) |
 | POST | `/agent/extract` | Bearer | Optional Ollama structured extraction (503 if Ollama is unavailable) |
@@ -164,18 +166,41 @@ Example `/predict` response:
   "created_at": "2026-12-15T16:26:02.851910",
   "input": "I have had a high fever, chills and joint pain for three days",
   "detected_symptoms": ["fever", "chills", "joint_pain"],
+  "symptom_count": 3,
+  "min_symptoms_for_classification": 3,
   "classification": "Chicken pox",
   "top_classifications": ["Chicken pox", "Malaria", "Bronchial Asthma"],
   "low_confidence": true,
+  "insufficient_reason": null,
   "risk_level": "MEDIUM",
   "risk_message": "The detected symptoms may require medical attention, ...",
+  "risk_factors": ["Age 65 or older increases the risk of complications from many illnesses."],
+  "profile": {"age": 70, "sex": "female", "height_cm": 165, "weight_kg": 60, "bmi": 22.0, "bmi_category": "Normal weight"},
   "disclaimer": "This is an experimental dataset-based classification, not a medical diagnosis. ..."
 }
 ```
 
-### Confidence and "Insufficient information"
+### Minimum symptoms and "Insufficient information"
 
-LinearSVC has no calibrated probabilities, so the API uses the top decision score. On the Stage 5 dataset only about 1.4% of samples have a negative top score, but free-text descriptions that differ from the training data usually do; these are returned with `"low_confidence": true` and the UI shows a warning. If no known symptom is detected **and** the score is low (e.g. random text), the API returns `"Insufficient information"` instead of an arbitrary disease name.
+A model classification is only returned when the symptom extractor recognises at least **3 distinct symptoms** (`MIN_SYMPTOMS_FOR_CLASSIFICATION`, default 3). With 0–2 symptoms the API returns `"classification": "Insufficient information"`, an `insufficient_reason`, and no candidate classes, but **risk guidance is still given** (e.g. chest pain alone is still HIGH). Symptoms are counted with the project's dictionary (`symptom_dictionary.py`), so a symptom that is not in the dictionary does not count.
+
+### Confidence
+
+LinearSVC has no calibrated probabilities, so the API uses the top decision score. On the Stage 5 dataset only about 1.4% of samples have a negative top score, but free-text descriptions that differ from the training data usually do; these are returned with `"low_confidence": true` and the UI shows a warning. 
+### How age, sex, height and weight are used
+
+The Stage 5 classifier was trained on symptom text only; the dataset contains no age, sex, height or weight, so the **model itself cannot use them** (retraining would need a dataset that includes these fields). The profile is used by the rule-based risk layer instead, and each analysis stores a snapshot of the profile. The rules are simple prototype rules, not clinical guidelines:
+
+| Profile condition | Effect |
+|---|---|
+| Age ≥ 65 | Note added; LOW → MEDIUM when any symptom is detected |
+| Age < 5 | Note added; LOW → MEDIUM when any symptom is detected |
+| Age < 1 with fever | HIGH |
+| Adult BMI ≥ 30 | Obesity risk-factor note |
+| Adult BMI < 18.5 | Underweight note; with weight loss → MEDIUM |
+| Chest pain + male ≥ 40 or female ≥ 50 | Higher cardiovascular risk group note |
+
+BMI = weight (kg) / height (m)². BMI categories are only shown for adults (18+), because adult cut-offs do not apply to children.
 
 ### Risk rules
 
@@ -183,6 +208,7 @@ LinearSVC has no calibrated probabilities, so the API uses the top decision scor
 - **HIGH:** breathing difficulty, chest pain, fainting, seizure, coughing/vomiting blood.
 - **MEDIUM:** fever, vomiting, dizziness, blood in stool or urine, yellow skin, palpitations, difficulty swallowing, or any detected symptom described as "severe" / "şiddetli".
 - **LOW:** everything else. The message states that this does not rule out a serious condition.
+- The profile rules above can raise the level further.
 
 ## Model evaluation notes
 

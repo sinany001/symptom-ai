@@ -591,7 +591,80 @@ button:disabled {
   width: 100%;
 }
 
+.form select {
+  width: 100%;
+  padding: 13px 15px;
+  border: 1px solid #d0d5dd;
+  border-radius: 10px;
+  color: var(--text);
+  background: white;
+  font: inherit;
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.profile-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.profile-fieldset legend {
+  margin-bottom: 4px;
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.field-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.profile-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.profile-summary dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.profile-summary dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.risk-message .risk-factors-title {
+  margin: 16px 0 0;
+}
+
+.risk-factors {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
 @media (max-width: 600px) {
+  .profile-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .agent-result {
     grid-template-columns: 1fr;
   }

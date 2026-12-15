@@ -35,6 +35,27 @@ SCHEMA_STATEMENTS = [
     CREATE INDEX IF NOT EXISTS idx_analyses_user_created
     ON analyses (user_id, created_at DESC)
     """,
+    # Health profile used by the risk rules. Nullable so existing accounts
+    # keep working; the API asks them to complete the profile.
+    """
+    ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS age SMALLINT CHECK (age BETWEEN 0 AND 120),
+        ADD COLUMN IF NOT EXISTS sex VARCHAR(10)
+            CHECK (sex IN ('female', 'male', 'other')),
+        ADD COLUMN IF NOT EXISTS height_cm REAL
+            CHECK (height_cm BETWEEN 40 AND 250),
+        ADD COLUMN IF NOT EXISTS weight_kg REAL
+            CHECK (weight_kg BETWEEN 2 AND 350)
+    """,
+    # Snapshot of the profile at the time of each analysis.
+    """
+    ALTER TABLE analyses
+        ADD COLUMN IF NOT EXISTS age SMALLINT,
+        ADD COLUMN IF NOT EXISTS sex VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS height_cm REAL,
+        ADD COLUMN IF NOT EXISTS weight_kg REAL,
+        ADD COLUMN IF NOT EXISTS bmi REAL
+    """,
 ]
 
 

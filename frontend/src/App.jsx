@@ -1,12 +1,79 @@
 import { useCallback, useEffect, useState } from "react";
 import "./App.css";
 import {
+  EMPTY_PROFILE,
+  SEX_OPTIONS,
   apiRequest,
+  formatSex,
   formatSymptom,
+  parseProfile,
+  profileToForm,
   validatePassword,
 } from "./api.js";
 
 const TOKEN_KEY = "symptomai_token";
+
+function ProfileFields({ value, onChange }) {
+  const update = (field) => (event) =>
+    onChange({ ...value, [field]: event.target.value });
+
+  return (
+    <div className="profile-grid">
+      <label>
+        Age (years)
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={120}
+          step={1}
+          value={value.age}
+          onChange={update("age")}
+          required
+        />
+      </label>
+      <label>
+        Sex
+        <select value={value.sex} onChange={update("sex")} required>
+          <option value="" disabled>
+            Select…
+          </option>
+          {SEX_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Height (cm)
+        <input
+          type="number"
+          inputMode="decimal"
+          min={40}
+          max={250}
+          step="0.1"
+          value={value.height_cm}
+          onChange={update("height_cm")}
+          required
+        />
+      </label>
+      <label>
+        Weight (kg)
+        <input
+          type="number"
+          inputMode="decimal"
+          min={2}
+          max={350}
+          step="0.1"
+          value={value.weight_kg}
+          onChange={update("weight_kg")}
+          required
+        />
+      </label>
+    </div>
+  );
+}
 const HISTORY_PAGE_SIZE = 10;
 const INSUFFICIENT_INFORMATION = "Insufficient information";
 
@@ -40,6 +107,12 @@ function App() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [registerProfile, setRegisterProfile] = useState(EMPTY_PROFILE);
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState(EMPTY_PROFILE);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState("");
 
   const [symptoms, setSymptoms] = useState("");
   const [result, setResult] = useState(null);
@@ -158,12 +231,19 @@ function App() {
     setError("");
     setMessage("");
 
+    let profile;
     if (mode === "register") {
       const passwordProblem = validatePassword(password);
       if (passwordProblem) {
         setError(passwordProblem);
         return;
       }
+      const parsed = parseProfile(registerProfile);
+      if (parsed.error) {
+        setError(parsed.error);
+        return;
+      }
+      profile = parsed.profile;
     }
 
     setLoading(true);
@@ -172,7 +252,7 @@ function App() {
       if (mode === "register") {
         await apiRequest("/register", {
           method: "POST",
-          body: { name, email, password },
+          body: { name, email, password, ...profile },
         });
       }
 
@@ -226,6 +306,36 @@ function App() {
       if (err.status !== 401) setError(err.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  function startEditingProfile() {
+    setProfileForm(profileToForm(user));
+    setProfileError("");
+    setEditingProfile(true);
+  }
+
+  async function handleSaveProfile(event) {
+    event.preventDefault();
+    const parsed = parseProfile(profileForm);
+    if (parsed.error) {
+      setProfileError(parsed.error);
+      return;
+    }
+
+    setProfileSaving(true);
+    setProfileError("");
+    try {
+      const updated = await authRequest("/profile", {
+        method: "PUT",
+        body: parsed.profile,
+      });
+      setUser(updated);
+      setEditingProfile(false);
+    } catch (err) {
+      if (err.status !== 401) setProfileError(err.message);
+    } finally {
+      setProfileSaving(false);
     }
   }
 
@@ -346,6 +456,20 @@ function App() {
               />
             </label>
 
+            {mode === "register" && (
+              <fieldset className="profile-fieldset">
+                <legend>Health profile</legend>
+                <p className="field-hint">
+                  Used to adjust risk guidance (e.g. for older adults,
+                  young children and BMI).
+                </p>
+                <ProfileFields
+                  value={registerProfile}
+                  onChange={setRegisterProfile}
+                />
+              </fieldset>
+            )}
+
             {error && <div className="alert error" role="alert">{error}</div>}
             {message && <div className="alert success">{message}</div>}
 
@@ -411,13 +535,101 @@ function App() {
           </p>
         </section>
 
+        <section className="panel profile-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Your health profile</h2>
+              <p>
+                Age, sex, height and weight are used to adjust the risk
+                guidance.
+              </p>
+            </div>
+            {user.profile_complete && !editingProfile && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={startEditingProfile}
+              >
+                Edit
+              </button>
+            )}
+          </div>
+
+          {user.profile_complete && !editingProfile ? (
+            <dl className="profile-summary">
+              <div>
+                <dt>Age</dt>
+                <dd>{user.age}</dd>
+              </div>
+              <div>
+                <dt>Sex</dt>
+                <dd>{formatSex(user.sex)}</dd>
+              </div>
+              <div>
+                <dt>Height</dt>
+                <dd>{user.height_cm} cm</dd>
+              </div>
+              <div>
+                <dt>Weight</dt>
+                <dd>{user.weight_kg} kg</dd>
+              </div>
+              <div>
+                <dt>BMI</dt>
+                <dd>
+                  {user.bmi}
+                  {user.age >= 18 && user.bmi_category
+                    ? ` · ${user.bmi_category}`
+                    : ""}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <form
+              className="form"
+              onSubmit={handleSaveProfile}
+            >
+              {!user.profile_complete && (
+                <div className="alert warning">
+                  Please complete your health profile before analysing
+                  symptoms.
+                </div>
+              )}
+              <ProfileFields
+                value={editingProfile ? profileForm : profileToForm(user)}
+                onChange={(next) => {
+                  setEditingProfile(true);
+                  setProfileForm(next);
+                }}
+              />
+              {profileError && (
+                <div className="alert error" role="alert">{profileError}</div>
+              )}
+              <div className="form-actions">
+                {user.profile_complete && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setEditingProfile(false)}
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button className="primary-button" disabled={profileSaving}>
+                  {profileSaving ? "Saving..." : "Save profile"}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+
         <section className="panel">
           <div className="panel-heading">
             <div>
               <h2>Describe your symptoms</h2>
               <p>
                 Include how you feel, which symptoms you have noticed and for
-                how long. English and basic Turkish are supported.
+                how long. At least three recognised symptoms are needed for a
+                model classification. English and basic Turkish are supported.
               </p>
             </div>
             <span className="panel-icon">✚</span>
@@ -440,7 +652,10 @@ function App() {
               <span className="character-count">
                 {symptoms.length}/5000
               </span>
-              <button className="primary-button analyze-button" disabled={loading}>
+              <button
+                className="primary-button analyze-button"
+                disabled={loading || !user.profile_complete}
+              >
                 {loading ? "Analyzing..." : "Analyze symptoms →"}
               </button>
             </div>
@@ -467,9 +682,16 @@ function App() {
               <h3>{result.classification}</h3>
               {insufficient ? (
                 <p>
-                  No recognisable symptoms were found in your description, so
-                  the model did not choose a class. Try describing your
-                  symptoms in more detail.
+                  {result.symptom_count === 0
+                    ? "No recognisable symptoms were found in your description"
+                    : `Only ${result.symptom_count} recognised symptom${
+                        result.symptom_count === 1 ? " was" : "s were"
+                      } found`}
+                  . One or two symptoms are not enough to suggest a
+                  condition, so the model needs at least{" "}
+                  {result.min_symptoms_for_classification ?? 3}. Describe
+                  any other symptoms you have noticed. The risk guidance
+                  below still applies.
                 </p>
               ) : (
                 <p>
@@ -511,6 +733,18 @@ function App() {
             <div className="risk-message">
               <strong>Risk guidance</strong>
               <p>{result.risk_message}</p>
+              {result.risk_factors?.length > 0 && (
+                <>
+                  <strong className="risk-factors-title">
+                    Based on your profile
+                  </strong>
+                  <ul className="risk-factors">
+                    {result.risk_factors.map((factor) => (
+                      <li key={factor}>{factor}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
 
             <div className="result-section agent-section">

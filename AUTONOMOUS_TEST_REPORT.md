@@ -9,12 +9,12 @@ All results below come from commands actually executed in this environment.
 | Suite | Command | Result |
 |---|---|---|
 | Python compile | `python -m compileall -q .` | PASS |
-| Backend tests | `python -m pytest -v` | **57 passed**, 0 failed, 0 skipped (17.7 s) |
-| Frontend unit tests | `npm test` | **9 passed** |
+| Backend tests | `python -m pytest -v` | **72 passed**, 0 failed, 0 skipped |
+| Frontend unit tests | `npm test` | **11 passed** |
 | Frontend lint | `npm run lint` | 0 warnings, 0 errors |
 | Frontend build | `npm run build` | PASS |
 
-Backend test breakdown: 28 API integration tests against a real PostgreSQL test database (`symptom_ai_test`), 15 symptom-extractor tests, 8 risk-assessment tests, 4 AI-agent tests (Ollama mocked), 2 model-pipeline tests.
+Backend test breakdown: 36 API integration tests against a real PostgreSQL test database (`symptom_ai_test`), 15 symptom-extractor tests, 15 risk-assessment tests, 4 AI-agent tests (Ollama mocked), 2 model-pipeline tests.
 
 API integration tests cover: health/DB status, security headers, CORS allow/deny, registration (success, email normalisation, bcrypt hashing, duplicate 409, 8 validation cases), login (success, case-insensitive email, wrong password / unknown email give identical 401, rate limit 429), auth (missing/invalid/tampered tokens, token of a deleted user), prediction (persistence, confident training-style input, HIGH risk, Turkish input, gibberish → "Insufficient information", 5 validation cases, SQL-injection-like text stored safely), history (pagination, ordering, limits), per-user isolation, deletion, AI agent success/503, database outage → 503.
 
@@ -45,8 +45,16 @@ Backend: `uvicorn main:app` on 127.0.0.1:8000 with the real `symptom_ai` databas
 
 Test accounts created in the real database during these checks were deleted afterwards; the database was back to its original 5 users / 10 analyses.
 
+## Health profile and minimum-symptom update (same day)
+
+Added age/sex/height/weight profile, BMI, profile-aware risk rules and the rule that at least 3 recognised symptoms are required for a classification. New tests cover profile validation (partial profile, ranges, metres instead of cm, implausible BMI), `PUT /profile`, prediction blocked without a profile (400), 1–2 symptoms → no class, 3 symptoms → class, age/BMI changing the risk level, infant fever → HIGH, and the profile snapshot saved with each analysis.
+
+Browser checks (live servers, real database): registration with profile, BMI shown; 2 symptoms → "Insufficient information" with explanation; 6 symptoms → class; risk-factor notes for a 72-year-old with BMI 31; account without a profile sees a warning and a disabled analyze button until the profile is saved; child profile hides the adult BMI category. Test accounts were deleted afterwards.
+
 ## Known limitations
 
+- The classifier cannot use age, sex, height or weight (not present in the training data); they only affect the rule-based risk layer.
+- Symptoms are counted with the dictionary, so symptoms missing from it do not count towards the minimum of 3.
 - Classification quality on natural free text is much lower than the dataset metrics suggest; most free-text inputs are flagged `low_confidence`.
 - The classifier is English-only; Turkish classification output is not meaningful (Turkish symptom extraction and risk rules do work).
 - The `llama3.2:1b` model sometimes produces irrelevant follow-up questions.
