@@ -1,5 +1,7 @@
 # Completion and verification notes
 
+> **Superseded:** see `AUTONOMOUS_TEST_REPORT.md` and `README.md` for the current state (December 2026 completion pass).
+
 This package contains the SymptomAI project with the Stage 5 model integrated into the FastAPI prediction endpoint.
 
 ## Changes made in this review

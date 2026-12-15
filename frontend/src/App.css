@@ -522,7 +522,85 @@ button:disabled {
   margin: 5px 0;
 }
 
+
+.alert.warning {
+  color: #93370d;
+  border: 1px solid #fedf89;
+  background: #fffaeb;
+}
+
+.alternatives {
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+.loading-text {
+  color: var(--muted);
+}
+
+.agent-section {
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.agent-result {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 14px 0 0;
+  font-size: 14px;
+}
+
+.agent-result dt {
+  font-weight: 650;
+  color: #344054;
+}
+
+.agent-result dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+.agent-result ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.history-item-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.delete-button {
+  font-size: 13px;
+  color: #b42318;
+}
+
+.load-more {
+  margin-top: 16px;
+  width: 100%;
+}
+
 @media (max-width: 600px) {
+  .agent-result {
+    grid-template-columns: 1fr;
+  }
+
+  .history-item-actions {
+    flex-direction: row;
+    align-items: center;
+  }
+
   .auth-card {
     padding: 26px 21px;
   }

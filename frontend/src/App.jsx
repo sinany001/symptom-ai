@@ -1,14 +1,41 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./App.css";
+import {
+  apiRequest,
+  formatSymptom,
+  validatePassword,
+} from "./api.js";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const TOKEN_KEY = "symptomai_token";
+const HISTORY_PAGE_SIZE = 10;
+const INSUFFICIENT_INFORMATION = "Insufficient information";
+
+function readStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function storeToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // Storage can be unavailable (private mode); the session then lasts
+    // until the page is reloaded.
+  }
+}
 
 function App() {
   const [mode, setMode] = useState("login");
-  const [token, setToken] = useState(
-    () => localStorage.getItem("symptomai_token") || ""
-  );
+  const [token, setToken] = useState(readStoredToken);
   const [user, setUser] = useState(null);
+  const [checkingSession, setCheckingSession] = useState(() => !!readStoredToken());
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -17,125 +44,153 @@ function App() {
   const [symptoms, setSymptoms] = useState("");
   const [result, setResult] = useState(null);
   const [history, setHistory] = useState([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+
+  const [agentResult, setAgentResult] = useState(null);
+  const [agentLoading, setAgentLoading] = useState(false);
+  const [agentError, setAgentError] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  async function apiRequest(path, options = {}, authToken = token) {
-    const headers = {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    };
+  const resetSession = useCallback((notice = "") => {
+    storeToken("");
+    setToken("");
+    setUser(null);
+    setResult(null);
+    setAgentResult(null);
+    setAgentError("");
+    setHistory([]);
+    setHistoryTotal(0);
+    setSymptoms("");
+    setMessage("");
+    setError(notice);
+    setMode("login");
+  }, []);
 
-    if (authToken) {
-      headers.Authorization = `Bearer ${authToken}`;
-    }
-
-    let response;
-
-    try {
-      response = await fetch(`${API_URL}${path}`, {
-        ...options,
-        headers,
-      });
-    } catch {
-      throw new Error(
-        "Backend'e ulaşılamadı. FastAPI sunucusunun çalıştığını kontrol et."
-      );
-    }
-
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(
-        data.detail ||
-          data.message ||
-          `İstek başarısız oldu (${response.status}).`
-      );
-    }
-
-    return data;
-  }
+  // Authenticated request; an expired or invalid session logs the user out.
+  const authRequest = useCallback(
+    async (path, options = {}) => {
+      try {
+        return await apiRequest(path, { ...options, token });
+      } catch (err) {
+        if (err.status === 401) {
+          resetSession("Your session has expired. Please log in again.");
+        }
+        throw err;
+      }
+    },
+    [token, resetSession]
+  );
 
   // Sayfa açıldığında kayıtlı oturumu kontrol et.
   useEffect(() => {
-    if (!token) return;
+    if (!token || user) return;
 
     let cancelled = false;
 
-    async function checkSession() {
-      try {
-        const currentUser = await apiRequest("/me", {}, token);
-
-        if (!cancelled) {
-          setUser(currentUser);
+    apiRequest("/me", { token })
+      .then((currentUser) => {
+        if (!cancelled) setUser(currentUser);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err.status === 401) {
+          resetSession();
+        } else {
+          setError(err.message);
         }
-      } catch {
-        if (!cancelled) {
-          localStorage.removeItem("symptomai_token");
-          setToken("");
-          setUser(null);
-        }
-      }
-    }
-
-    checkSession();
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingSession(false);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, user, resetSession]);
+
+  const loadHistory = useCallback(
+    async (offset = 0) => {
+      try {
+        const data = await authRequest(
+          `/analyses?limit=${HISTORY_PAGE_SIZE}&offset=${offset}`
+        );
+        const items = data.analyses || [];
+        setHistory((current) => (offset === 0 ? items : [...current, ...items]));
+        setHistoryTotal(data.total ?? items.length);
+      } catch (err) {
+        if (err.status !== 401) setError(err.message);
+      }
+    },
+    [authRequest]
+  );
 
   // Giriş yapılınca kullanıcının analiz geçmişini getir.
   useEffect(() => {
     if (!token || !user) return;
 
-    loadHistory();
-  }, [token, user]);
+    let cancelled = false;
 
-  async function loadHistory() {
-    try {
-      const data = await apiRequest("/analyses");
-      setHistory(data.analyses || []);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
+    apiRequest(`/analyses?limit=${HISTORY_PAGE_SIZE}&offset=0`, { token })
+      .then((data) => {
+        if (cancelled) return;
+        setHistory(data.analyses || []);
+        setHistoryTotal(data.total ?? 0);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err.status === 401) {
+          resetSession("Your session has expired. Please log in again.");
+        } else {
+          setError(err.message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, user, resetSession]);
 
   async function handleAuth(event) {
     event.preventDefault();
-    setLoading(true);
     setError("");
     setMessage("");
 
+    if (mode === "register") {
+      const passwordProblem = validatePassword(password);
+      if (passwordProblem) {
+        setError(passwordProblem);
+        return;
+      }
+    }
+
+    setLoading(true);
+
     try {
       if (mode === "register") {
-        await apiRequest(
-          "/register",
-          {
-            method: "POST",
-            body: JSON.stringify({ name, email, password }),
-          },
-          ""
-        );
+        await apiRequest("/register", {
+          method: "POST",
+          body: { name, email, password },
+        });
       }
 
       // Kayıttan sonra da giriş yaparak token al.
-      const data = await apiRequest(
-        "/login",
-        {
-          method: "POST",
-          body: JSON.stringify({ email, password }),
-        },
-        ""
-      );
+      const data = await apiRequest("/login", {
+        method: "POST",
+        body: { email, password },
+      });
 
-      localStorage.setItem("symptomai_token", data.access_token);
+      storeToken(data.access_token);
       setToken(data.access_token);
       setUser(data.user);
       setPassword("");
-      setMessage("Başarıyla giriş yaptın.");
+      setMessage(
+        mode === "register"
+          ? "Your account was created and you are logged in."
+          : "You are logged in."
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -147,7 +202,7 @@ function App() {
     event.preventDefault();
 
     if (symptoms.trim().length < 3) {
-      setError("Lütfen belirtilerini en az 3 karakterle açıkla.");
+      setError("Please describe your symptoms in at least 3 characters.");
       return;
     }
 
@@ -155,36 +210,72 @@ function App() {
     setError("");
     setMessage("");
     setResult(null);
+    setAgentResult(null);
+    setAgentError("");
 
     try {
-      const data = await apiRequest("/predict", {
+      const data = await authRequest("/predict", {
         method: "POST",
-        body: JSON.stringify({ symptoms: symptoms.trim() }),
+        body: { symptoms: symptoms.trim() },
       });
 
       setResult(data);
-      setMessage("Analiz tamamlandı.");
-      await loadHistory();
+      setMessage("Analysis complete.");
+      await loadHistory(0);
     } catch (err) {
-      setError(err.message);
+      if (err.status !== 401) setError(err.message);
     } finally {
       setLoading(false);
     }
   }
 
-  function handleLogout() {
-    localStorage.removeItem("symptomai_token");
-    setToken("");
-    setUser(null);
-    setResult(null);
-    setHistory([]);
-    setSymptoms("");
-    setMessage("");
+  async function handleAgentSummary() {
+    if (!result) return;
+
+    setAgentLoading(true);
+    setAgentError("");
+    setAgentResult(null);
+
+    try {
+      const data = await authRequest("/agent/extract", {
+        method: "POST",
+        body: { symptoms: result.input },
+      });
+      setAgentResult(data);
+    } catch (err) {
+      if (err.status !== 401) setAgentError(err.message);
+    } finally {
+      setAgentLoading(false);
+    }
+  }
+
+  async function handleDelete(analysisId) {
+    if (!window.confirm("Delete this analysis from your history?")) return;
+
     setError("");
-    setMode("login");
+    try {
+      await authRequest(`/analyses/${analysisId}`, { method: "DELETE" });
+      setHistory((current) => current.filter((item) => item.id !== analysisId));
+      setHistoryTotal((total) => Math.max(0, total - 1));
+      if (result?.analysis_id === analysisId) {
+        setResult(null);
+        setAgentResult(null);
+      }
+    } catch (err) {
+      if (err.status !== 401) setError(err.message);
+    }
   }
 
   const riskClass = result?.risk_level?.toLowerCase() || "";
+  const insufficient = result?.classification === INSUFFICIENT_INFORMATION;
+
+  if (checkingSession && !user) {
+    return (
+      <main className="auth-page">
+        <p className="loading-text">Loading SymptomAI…</p>
+      </main>
+    );
+  }
 
   // Giriş ve kayıt ekranı
   if (!token || !user) {
@@ -216,6 +307,7 @@ function App() {
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   maxLength={100}
+                  autoComplete="name"
                   required
                 />
               </label>
@@ -228,6 +320,8 @@ function App() {
                 placeholder="you@example.com"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
+                maxLength={254}
+                autoComplete="email"
                 required
               />
             </label>
@@ -236,16 +330,23 @@ function App() {
               Password
               <input
                 type="password"
-                placeholder="At least 8 characters"
+                placeholder={
+                  mode === "register"
+                    ? "8+ characters, a letter and a number"
+                    : "Your password"
+                }
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 minLength={mode === "register" ? 8 : 1}
                 maxLength={72}
+                autoComplete={
+                  mode === "register" ? "new-password" : "current-password"
+                }
                 required
               />
             </label>
 
-            {error && <div className="alert error">{error}</div>}
+            {error && <div className="alert error" role="alert">{error}</div>}
             {message && <div className="alert success">{message}</div>}
 
             <button className="primary-button" disabled={loading}>
@@ -294,7 +395,7 @@ function App() {
 
         <div className="user-menu">
           <span className="welcome">Hi, {user.name}</span>
-          <button className="logout-button" onClick={handleLogout}>
+          <button className="logout-button" onClick={() => resetSession()}>
             Log out
           </button>
         </div>
@@ -314,7 +415,10 @@ function App() {
           <div className="panel-heading">
             <div>
               <h2>Describe your symptoms</h2>
-              <p>Include how you feel and which symptoms you have noticed.</p>
+              <p>
+                Include how you feel, which symptoms you have noticed and for
+                how long. English and basic Turkish are supported.
+              </p>
             </div>
             <span className="panel-icon">✚</span>
           </div>
@@ -325,7 +429,7 @@ function App() {
               <textarea
                 value={symptoms}
                 onChange={(event) => setSymptoms(event.target.value)}
-                placeholder="Example: I have a headache, fever and cough..."
+                placeholder="Example: I have had a headache, fever and cough for two days..."
                 rows={5}
                 maxLength={5000}
                 required
@@ -342,12 +446,12 @@ function App() {
             </div>
           </form>
 
-          {error && <div className="alert error">{error}</div>}
+          {error && <div className="alert error" role="alert">{error}</div>}
           {message && <div className="alert success">{message}</div>}
         </section>
 
         {result && (
-          <section className="panel result-panel">
+          <section className="panel result-panel" aria-live="polite">
             <div className="result-title">
               <div>
                 <span className="eyebrow">YOUR RESULT</span>
@@ -361,11 +465,33 @@ function App() {
             <div className="classification-box">
               <span className="result-label">Model classification</span>
               <h3>{result.classification}</h3>
-              <p>
-                This is the model's classification based on the dataset, not a
-                confirmed medical condition.
-              </p>
+              {insufficient ? (
+                <p>
+                  No recognisable symptoms were found in your description, so
+                  the model did not choose a class. Try describing your
+                  symptoms in more detail.
+                </p>
+              ) : (
+                <p>
+                  This is the model's classification based on the dataset, not
+                  a confirmed medical condition.
+                </p>
+              )}
+              {!insufficient && result.top_classifications?.length > 1 && (
+                <p className="alternatives">
+                  Other close matches:{" "}
+                  {result.top_classifications.slice(1).join(", ")}
+                </p>
+              )}
             </div>
+
+            {result.low_confidence && !insufficient && (
+              <div className="alert warning">
+                <strong>Low confidence.</strong> Your description differs from
+                the examples the model was trained on, so this classification
+                is especially uncertain.
+              </div>
+            )}
 
             <div className="result-section">
               <h3>Detected symptoms</h3>
@@ -373,7 +499,7 @@ function App() {
                 <div className="symptom-tags">
                   {result.detected_symptoms.map((symptom) => (
                     <span className="symptom-tag" key={symptom}>
-                      {symptom.replaceAll("_", " ")}
+                      {formatSymptom(symptom)}
                     </span>
                   ))}
                 </div>
@@ -385,6 +511,49 @@ function App() {
             <div className="risk-message">
               <strong>Risk guidance</strong>
               <p>{result.risk_message}</p>
+            </div>
+
+            <div className="result-section agent-section">
+              <div className="agent-heading">
+                <h3>AI symptom summary (optional)</h3>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={handleAgentSummary}
+                  disabled={agentLoading}
+                >
+                  {agentLoading ? "Summarizing..." : "Summarize with local AI"}
+                </button>
+              </div>
+              <p>
+                Uses a local Ollama language model to organise what you
+                wrote and suggest follow-up questions. It may make mistakes.
+              </p>
+
+              {agentError && <div className="alert error">{agentError}</div>}
+
+              {agentResult && (
+                <dl className="agent-result">
+                  <dt>Symptoms</dt>
+                  <dd>{agentResult.symptoms.join(", ") || "None stated"}</dd>
+                  <dt>Duration</dt>
+                  <dd>{agentResult.duration}</dd>
+                  <dt>Severity</dt>
+                  <dd>{agentResult.severity}</dd>
+                  {agentResult.follow_up_questions.length > 0 && (
+                    <>
+                      <dt>Questions to consider</dt>
+                      <dd>
+                        <ul>
+                          {agentResult.follow_up_questions.map((question) => (
+                            <li key={question}>{question}</li>
+                          ))}
+                        </ul>
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              )}
             </div>
 
             <p className="disclaimer">
@@ -401,11 +570,14 @@ function App() {
           <div className="panel-heading">
             <div>
               <h2>Recent analyses</h2>
-              <p>Your saved analysis history.</p>
+              <p>
+                Your saved analysis history
+                {historyTotal > 0 ? ` (${historyTotal})` : ""}.
+              </p>
             </div>
             <button
               className="secondary-button"
-              onClick={loadHistory}
+              onClick={() => loadHistory(0)}
               disabled={loading}
             >
               Refresh
@@ -430,15 +602,34 @@ function App() {
                         : ""}
                     </time>
                   </div>
-                  <span
-                    className={`risk-badge ${(
-                      item.risk_level || ""
-                    ).toLowerCase()}`}
-                  >
-                    {item.risk_level || "UNKNOWN"}
-                  </span>
+                  <div className="history-item-actions">
+                    <span
+                      className={`risk-badge ${(
+                        item.risk_level || ""
+                      ).toLowerCase()}`}
+                    >
+                      {item.risk_level || "UNKNOWN"}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-button delete-button"
+                      onClick={() => handleDelete(item.id)}
+                      aria-label={`Delete analysis ${item.id}`}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </article>
               ))}
+              {history.length < historyTotal && (
+                <button
+                  type="button"
+                  className="secondary-button load-more"
+                  onClick={() => loadHistory(history.length)}
+                >
+                  Load more
+                </button>
+              )}
             </div>
           )}
         </section>

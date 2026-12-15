@@ -15,10 +15,18 @@ except ImportError:  # Ollama is optional for the core classification workflow.
 
     ollama = _OllamaUnavailable()
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 
 MODEL_NAME = os.getenv("OLLAMA_MODEL", "llama3.2:1b")
+OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "60"))
+
+
+def get_client():
+    """Ollama client with a timeout so a stalled model cannot hang the API."""
+    if not hasattr(ollama, "Client"):
+        return ollama
+    return ollama.Client(timeout=OLLAMA_TIMEOUT_SECONDS)
 
 
 class SymptomInformation(BaseModel):
@@ -69,7 +77,7 @@ def extract_symptom_information(
             "Please provide a longer symptom description."
         )
 
-    response = ollama.chat(
+    response = get_client().chat(
         model=MODEL_NAME,
         messages=[
             {
@@ -92,4 +100,11 @@ def extract_symptom_information(
             "The AI model returned no structured result."
         )
 
-    return SymptomInformation.model_validate_json(content)
+    try:
+        return SymptomInformation.model_validate_json(content)
+    except ValidationError as error:
+        # ValidationError is a ValueError subclass; re-raise as a runtime
+        # error so the API does not blame the user's input for bad model output.
+        raise RuntimeError(
+            "The AI model returned an invalid structured result."
+        ) from error

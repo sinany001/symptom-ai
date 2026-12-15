@@ -26,7 +26,7 @@ def test_extracts_structured_information():
 )
     
 
-    with patch("ai_agent.ollama.chat", return_value=fake_response):
+    with patch("ai_agent.get_client", return_value=SimpleNamespace(chat=lambda **kw: fake_response)):
         result = extract_symptom_information(
             "I have a cough and fever for 2 days."
         )
@@ -48,7 +48,19 @@ def test_handles_missing_parsed_result():
         message=SimpleNamespace(content="")
     )
 
-    with patch("ai_agent.ollama.chat", return_value=fake_response):
+    with patch("ai_agent.get_client", return_value=SimpleNamespace(chat=lambda **kw: fake_response)):
         with pytest.raises(RuntimeError):
             extract_symptom_information("I have a cough.")
     
+
+def test_invalid_model_output_is_runtime_error_not_value_error():
+    fake_response = SimpleNamespace(
+        message=SimpleNamespace(content='{"symptoms": "not-a-list"}')
+    )
+
+    with patch(
+        "ai_agent.get_client",
+        return_value=SimpleNamespace(chat=lambda **kw: fake_response),
+    ):
+        with pytest.raises(RuntimeError):
+            extract_symptom_information("I have a cough.")

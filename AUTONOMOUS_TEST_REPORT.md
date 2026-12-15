@@ -1,37 +1,53 @@
-# SymptomAI – Autonomous Test Report
+# SymptomAI – Test Report
 
-Date: 2026-12-15
+Date: 2026-12-15. Environment: macOS (Darwin 23.4), Python 3.11.5 (project `.venv`, scikit-learn 1.3.0), PostgreSQL 16 (Homebrew), Node 24.7, Ollama with `llama3.2:1b`.
 
-## Completed checks
+All results below come from commands actually executed in this environment.
 
-| Check | Result | Notes |
+## Automated tests
+
+| Suite | Command | Result |
 |---|---|---|
-| Python compileall | PASS | All Python files compiled successfully. |
-| Existing pytest suite | PASS | 8 passed. |
-| Stage 5 model load and prediction | PASS | Pipeline loaded and returned a class prediction. |
-| Stage 5 dataset integrity | PASS | 37,142 rows; 54 labels; 0 missing labels/texts; 0 duplicate (text, label) rows. |
-| Backend `GET /` | PASS | TestClient returned HTTP 200. |
-| Backend `GET /health` | PASS | Stage 5 pipeline reported loaded. |
-| Backend `POST /predict` | PASS WITH MOCKS | Authenticated route returned a classification and risk guidance; database and current-user lookup were mocked. |
-| Backend `GET /analyses` | PASS WITH MOCKS | Route returned HTTP 200; database was mocked. |
-| Frontend dependency installation/build | BLOCKED | npm install could not complete because this environment could not resolve package registry DNS; Vite was therefore unavailable. |
-| Real PostgreSQL integration | NOT RUN | This environment has no PostgreSQL server or psycopg2 driver installed. |
-| Real browser end-to-end test | NOT RUN | Frontend dependencies could not be installed and no browser session to the user's Mac is available. |
-| Ollama endpoint | NOT RUN | Requires a running Ollama service and downloaded model on the target machine. |
+| Python compile | `python -m compileall -q .` | PASS |
+| Backend tests | `python -m pytest -v` | **57 passed**, 0 failed, 0 skipped (17.7 s) |
+| Frontend unit tests | `npm test` | **9 passed** |
+| Frontend lint | `npm run lint` | 0 warnings, 0 errors |
+| Frontend build | `npm run build` | PASS |
 
-## Important compatibility note
+Backend test breakdown: 28 API integration tests against a real PostgreSQL test database (`symptom_ai_test`), 15 symptom-extractor tests, 8 risk-assessment tests, 4 AI-agent tests (Ollama mocked), 2 model-pipeline tests.
 
-The Stage 5 serialized model was created with scikit-learn 1.3.0. The available test environment has scikit-learn 1.8.0, so model loading emitted `InconsistentVersionWarning`. The prediction smoke test passed, but the model must be loaded using the pinned scikit-learn 1.3.0 environment on the target machine. `requirements.txt` pins this version, and the README has been corrected to match.
+API integration tests cover: health/DB status, security headers, CORS allow/deny, registration (success, email normalisation, bcrypt hashing, duplicate 409, 8 validation cases), login (success, case-insensitive email, wrong password / unknown email give identical 401, rate limit 429), auth (missing/invalid/tampered tokens, token of a deleted user), prediction (persistence, confident training-style input, HIGH risk, Turkish input, gibberish → "Insufficient information", 5 validation cases, SQL-injection-like text stored safely), history (pagination, ordering, limits), per-user isolation, deletion, AI agent success/503, database outage → 503.
 
-## Interpretation
+## Model verification
 
-The automated tests establish that the included Python tests pass and that the Stage 5 pipeline and API routes can execute in a mocked test environment. They do **not** establish successful connection to the user's PostgreSQL instance, frontend/browser integration, production readiness, or clinical validity. The reported model metrics are experimental dataset-split results, not clinical accuracy.
+The shipped `symptom_pipeline_stage5.pkl` was re-evaluated on the same stratified 80/20 split (`random_state=42`): accuracy **0.9767**, weighted F1 **0.9768**, matching the documented values. Training-split accuracy 0.9777 (no sign of the model having been trained on the test split).
 
-## Remaining target-machine checks
+## Manual end-to-end checks (live servers)
 
-1. Install backend dependencies from `requirements.txt` in Python 3.11.
-2. Configure a private `.env` and create the PostgreSQL database/tables.
-3. Start FastAPI and verify `/health` and `/docs`.
-4. Install frontend dependencies with `npm ci`, run the Vite build, and open the app in a browser.
-5. Test registration, login, prediction persistence, and analysis history against the real database.
-6. Test Ollama separately if the optional AI extraction feature is required.
+Backend: `uvicorn main:app` on 127.0.0.1:8000 with the real `symptom_ai` database. Frontend: Vite dev server on 127.0.0.1:5173, driven in a browser.
+
+| Workflow | Result |
+|---|---|
+| `curl` /health, /register, /login, /me, /predict, /analyses, no-token 401 | PASS |
+| `/agent/extract` with real Ollama (`llama3.2:1b`) | PASS (≈5.7 s) |
+| Browser: register with weak password → client-side error | PASS |
+| Browser: register + automatic login | PASS |
+| Browser: symptom analysis, result card, low-confidence warning, history entry | PASS |
+| Browser: "Summarize with local AI" | PASS |
+| Browser: delete history entry | PASS |
+| Browser: session persists across reload | PASS |
+| Browser: logout; wrong password message; correct login | PASS |
+| Browser: Turkish high-risk input → HIGH | PASS |
+| Browser: gibberish → "Insufficient information" | PASS |
+| Browser: server 422 shown as readable text (was `[object Object]`) | PASS |
+| Browser: tampered stored token → returned to login | PASS |
+| Browser: 375 px mobile width, no horizontal overflow | PASS |
+
+Test accounts created in the real database during these checks were deleted afterwards; the database was back to its original 5 users / 10 analyses.
+
+## Known limitations
+
+- Classification quality on natural free text is much lower than the dataset metrics suggest; most free-text inputs are flagged `low_confidence`.
+- The classifier is English-only; Turkish classification output is not meaningful (Turkish symptom extraction and risk rules do work).
+- The `llama3.2:1b` model sometimes produces irrelevant follow-up questions.
+- The login rate limiter is in-memory per process; logout does not revoke tokens server-side.

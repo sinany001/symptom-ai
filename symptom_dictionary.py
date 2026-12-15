@@ -45,6 +45,11 @@ SYMPTOM_DICTIONARY = {
     "slow_healing": ["slow healing", "wounds heal slowly", "cuts heal slowly", "slow-healing wounds"],
     "numbness": ["numbness", "numb", "loss of sensation", "tingling", "pins and needles"],
     "swelling": ["swelling", "swollen", "swollen legs", "leg swelling", "lip swelling", "swollen eye"],
+    # Red-flag symptoms used by the risk rules.
+    "fainting": ["fainted", "fainting", "passed out", "lost consciousness", "loss of consciousness", "unconscious", "blacked out"],
+    "seizure": ["seizure", "seizures", "convulsion", "convulsions", "fit of shaking"],
+    "coughing_blood": ["coughing up blood", "coughed up blood", "cough up blood", "blood when i cough", "vomiting blood", "vomited blood", "throwing up blood"],
+    "suicidal_thoughts": ["suicidal", "suicide", "kill myself", "end my life", "want to die", "hurt myself", "harm myself", "self-harm", "self harm"],
 }
 
 
@@ -169,5 +174,20 @@ TURKISH_SYMPTOM_DICTIONARY = {
     "blurred_vision": [
         "bulanık görüyorum", "görüşüm bulanık",
         "gözüm bulanık görüyor"
+    ],
+    "fainting": [
+        "bayıldım", "bayılıyorum", "bilincimi kaybettim",
+        "kendimden geçtim"
+    ],
+    "seizure": [
+        "nöbet geçirdim", "havale geçirdim", "kasılma nöbeti"
+    ],
+    "coughing_blood": [
+        "kan tükürüyorum", "öksürünce kan geliyor",
+        "kan kustum", "kanlı balgam"
+    ],
+    "suicidal_thoughts": [
+        "intihar", "kendimi öldürmek", "ölmek istiyorum",
+        "kendime zarar vermek"
     ]
 }

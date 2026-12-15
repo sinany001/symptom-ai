@@ -1,0 +1,86 @@
+"""PostgreSQL connection helpers and schema setup for SymptomAI."""
+import os
+from contextlib import contextmanager
+
+import psycopg2
+
+
+SCHEMA_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        id BIGSERIAL PRIMARY KEY,
+        name VARCHAR(100) NOT NULL,
+        email VARCHAR(320) NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analyses (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        symptoms TEXT NOT NULL,
+        classification VARCHAR(255) NOT NULL,
+        risk_level VARCHAR(20) NOT NULL,
+        risk_message TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    # Non-destructive upgrades for databases created by earlier versions
+    # (email VARCHAR(150), classification VARCHAR(150)). Widening a VARCHAR
+    # keeps all existing rows.
+    "ALTER TABLE users ALTER COLUMN email TYPE VARCHAR(320)",
+    "ALTER TABLE analyses ALTER COLUMN classification TYPE VARCHAR(255)",
+    """
+    CREATE INDEX IF NOT EXISTS idx_analyses_user_created
+    ON analyses (user_id, created_at DESC)
+    """,
+]
+
+
+def connection_settings():
+    return {
+        "dbname": os.getenv("DB_NAME", "symptom_ai"),
+        "user": os.getenv("DB_USER", "sinanyilmaz"),
+        "password": os.getenv("DB_PASSWORD") or None,
+        "host": os.getenv("DB_HOST", "localhost"),
+        "port": os.getenv("DB_PORT", "5432"),
+        "connect_timeout": 5,
+    }
+
+
+def get_connection():
+    """Open a PostgreSQL connection using local environment settings."""
+    return psycopg2.connect(**connection_settings())
+
+
+@contextmanager
+def db_connection():
+    """Yield a connection; commit on success, roll back on error."""
+    conn = get_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db():
+    """Create tables and indexes if they do not exist (idempotent)."""
+    with db_connection() as conn:
+        with conn.cursor() as cursor:
+            for statement in SCHEMA_STATEMENTS:
+                cursor.execute(statement)
+
+
+def database_available():
+    try:
+        with db_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT 1")
+        return True
+    except psycopg2.Error:
+        return False
