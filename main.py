@@ -25,7 +25,11 @@ from psycopg2.extras import RealDictCursor
 # Load local settings from .env. Environment variables override .env values.
 load_dotenv()
 
-from ai_agent import extract_symptom_information  # noqa: E402
+from ai_agent import (  # noqa: E402
+    FollowUpAnswer,
+    answer_follow_up,
+    extract_symptom_information,
+)
 from database import database_available, db_connection, init_db  # noqa: E402
 from risk_assessment import assess_risk, bmi_category, calculate_bmi  # noqa: E402
 from symptom_extractor import extract_symptoms  # noqa: E402
@@ -243,6 +247,23 @@ class SymptomRequest(BaseModel):
         if not re.search(r"[^\W\d_]", value):
             raise ValueError("Please describe your symptoms in words.")
         return value
+
+
+class FollowUpAnswerRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=300)
+    answer: str = Field(min_length=1, max_length=500)
+
+    @field_validator("question", "answer")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Questions and answers cannot be empty.")
+        return value
+
+
+class FollowUpRequest(SymptomRequest):
+    answers: list[FollowUpAnswerRequest] = Field(min_length=1, max_length=5)
 
 
 def get_current_user(
@@ -625,14 +646,9 @@ def delete_analysis(
     return Response(status_code=204)
 
 
-@app.post("/agent/extract")
-def agent_extract(
-    request: SymptomRequest,
-    user: dict = Depends(get_current_user),
-):
+def _run_agent(task):
     try:
-        result = extract_symptom_information(request.symptoms)
-        return result.model_dump()
+        return task().model_dump()
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error))
     except Exception:
@@ -644,3 +660,23 @@ def agent_extract(
                 "running and the configured model is installed."
             ),
         )
+
+
+@app.post("/agent/extract")
+def agent_extract(
+    request: SymptomRequest,
+    user: dict = Depends(get_current_user),
+):
+    return _run_agent(lambda: extract_symptom_information(request.symptoms))
+
+
+@app.post("/agent/follow-up")
+def agent_follow_up(
+    request: FollowUpRequest,
+    user: dict = Depends(get_current_user),
+):
+    answers = [
+        FollowUpAnswer(question=item.question, answer=item.answer)
+        for item in request.answers
+    ]
+    return _run_agent(lambda: answer_follow_up(request.symptoms, answers))

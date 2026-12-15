@@ -122,6 +122,8 @@ function App() {
   const [agentResult, setAgentResult] = useState(null);
   const [agentLoading, setAgentLoading] = useState(false);
   const [agentError, setAgentError] = useState("");
+  const [agentAnswers, setAgentAnswers] = useState([]);
+  const [followUpDraft, setFollowUpDraft] = useState({});
 
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
@@ -134,6 +136,8 @@ function App() {
     setResult(null);
     setAgentResult(null);
     setAgentError("");
+    setAgentAnswers([]);
+    setFollowUpDraft({});
     setHistory([]);
     setHistoryTotal(0);
     setSymptoms("");
@@ -292,6 +296,8 @@ function App() {
     setResult(null);
     setAgentResult(null);
     setAgentError("");
+    setAgentAnswers([]);
+    setFollowUpDraft({});
 
     try {
       const data = await authRequest("/predict", {
@@ -345,6 +351,8 @@ function App() {
     setAgentLoading(true);
     setAgentError("");
     setAgentResult(null);
+    setAgentAnswers([]);
+    setFollowUpDraft({});
 
     try {
       const data = await authRequest("/agent/extract", {
@@ -352,6 +360,37 @@ function App() {
         body: { symptoms: result.input },
       });
       setAgentResult(data);
+    } catch (err) {
+      if (err.status !== 401) setAgentError(err.message);
+    } finally {
+      setAgentLoading(false);
+    }
+  }
+
+  async function handleFollowUp(event) {
+    event.preventDefault();
+    const newAnswers = Object.entries(followUpDraft)
+      .map(([question, answer]) => ({ question, answer: answer.trim() }))
+      .filter((item) => item.answer);
+    if (!result || newAnswers.length === 0) {
+      setAgentError("Please answer at least one question.");
+      return;
+    }
+
+    // The API accepts up to 5 answers; earlier rounds are resent so the
+    // agent keeps everything the user has told it so far.
+    const answers = [...agentAnswers, ...newAnswers].slice(-5);
+    setAgentLoading(true);
+    setAgentError("");
+
+    try {
+      const data = await authRequest("/agent/follow-up", {
+        method: "POST",
+        body: { symptoms: result.input, answers },
+      });
+      setAgentResult(data);
+      setAgentAnswers(answers);
+      setFollowUpDraft({});
     } catch (err) {
       if (err.status !== 401) setAgentError(err.message);
     } finally {
@@ -370,6 +409,7 @@ function App() {
       if (result?.analysis_id === analysisId) {
         setResult(null);
         setAgentResult(null);
+        setAgentAnswers([]);
       }
     } catch (err) {
       if (err.status !== 401) setError(err.message);
@@ -767,26 +807,73 @@ function App() {
               {agentError && <div className="alert error">{agentError}</div>}
 
               {agentResult && (
-                <dl className="agent-result">
-                  <dt>Symptoms</dt>
-                  <dd>{agentResult.symptoms.join(", ") || "None stated"}</dd>
-                  <dt>Duration</dt>
-                  <dd>{agentResult.duration}</dd>
-                  <dt>Severity</dt>
-                  <dd>{agentResult.severity}</dd>
+                <>
+                  <dl className="agent-result">
+                    <dt>Symptoms</dt>
+                    <dd>{agentResult.symptoms.join(", ") || "None stated"}</dd>
+                    <dt>Duration</dt>
+                    <dd>{agentResult.duration}</dd>
+                    <dt>Severity</dt>
+                    <dd>{agentResult.severity}</dd>
+                    {agentResult.missing_information.length > 0 && (
+                      <>
+                        <dt>Missing information</dt>
+                        <dd>{agentResult.missing_information.join(", ")}</dd>
+                      </>
+                    )}
+                    {agentResult.uncertainty_notes.length > 0 && (
+                      <>
+                        <dt>Uncertainty</dt>
+                        <dd>
+                          <ul>
+                            {agentResult.uncertainty_notes.map((note) => (
+                              <li key={note}>{note}</li>
+                            ))}
+                          </ul>
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+
                   {agentResult.follow_up_questions.length > 0 && (
-                    <>
-                      <dt>Questions to consider</dt>
-                      <dd>
-                        <ul>
-                          {agentResult.follow_up_questions.map((question) => (
-                            <li key={question}>{question}</li>
-                          ))}
-                        </ul>
-                      </dd>
-                    </>
+                    <form className="form follow-up-form" onSubmit={handleFollowUp}>
+                      <h4>Follow-up questions</h4>
+                      {agentResult.follow_up_questions.map((question) => (
+                        <label key={question}>
+                          {question}
+                          <input
+                            type="text"
+                            maxLength={500}
+                            placeholder="Your answer (optional)"
+                            value={followUpDraft[question] || ""}
+                            onChange={(event) =>
+                              setFollowUpDraft((draft) => ({
+                                ...draft,
+                                [question]: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                      ))}
+                      <button className="secondary-button" disabled={agentLoading}>
+                        {agentLoading ? "Updating..." : "Update summary with my answers"}
+                      </button>
+                    </form>
                   )}
-                </dl>
+
+                  {agentResult.guardrail_actions?.length > 0 && (
+                    <details className="guardrail-details">
+                      <summary>
+                        Safety checks applied ({agentResult.guardrail_actions.length})
+                      </summary>
+                      <ul>
+                        {agentResult.guardrail_actions.map((action) => (
+                          <li key={action}>{action}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
               )}
             </div>
 

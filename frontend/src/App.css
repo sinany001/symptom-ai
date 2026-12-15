@@ -574,6 +574,36 @@ button:disabled {
   padding-left: 18px;
 }
 
+.follow-up-form {
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.follow-up-form h4 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.follow-up-form .secondary-button {
+  align-self: flex-start;
+}
+
+.guardrail-details {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.guardrail-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.guardrail-details ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
 .history-item-actions {
   display: flex;
   flex-direction: column;

@@ -9,7 +9,7 @@ SymptomAI is an educational graduation-project prototype for symptom text classi
 - a **FastAPI** backend with token authentication,
 - **PostgreSQL** storage for users and analysis history,
 - a **React + Vite** frontend,
-- an optional **Ollama** local-LLM endpoint that organises a symptom description into structured fields.
+- an optional **SymptomAI Agent** (Ollama, Llama 3.2) that organises a symptom description into validated structured fields, asks follow-up questions and updates its summary from the user's answers, with deterministic guardrails against invented details and medical advice.
 
 > **Medical safety notice:** SymptomAI is not a medical device and does not diagnose, rule out, or treat disease. The dataset and model have not been clinically validated. Predictions are experimental classifications only. A low risk label does not mean that a person is safe. Users with severe, sudden, or worsening symptoms should seek appropriate medical care.
 
@@ -23,7 +23,8 @@ FastAPI (main.py, :8000)
    ├── symptom_extractor.py + symptom_dictionary.py  → detected symptoms
    ├── models/symptom_pipeline_stage5.pkl            → classification + top-3 + confidence flag
    ├── risk_assessment.py                            → LOW / MEDIUM / HIGH guidance
-   ├── ai_agent.py  ──► Ollama (optional, :11434)    → structured summary
+   ├── ai_agent.py  ──► Ollama (optional, :11434)    → structured summary + follow-up turn
+   │                    └─ guardrails (uses symptom_extractor)
    └── database.py  ──► PostgreSQL (symptom_ai)      → users, analyses
 ```
 
@@ -34,7 +35,10 @@ symptom-ai-validated/
 ├── main.py                 FastAPI application (all API endpoints)
 ├── database.py             PostgreSQL connection + idempotent schema setup/upgrade
 ├── db_init.py              CLI wrapper: python db_init.py
-├── ai_agent.py             Optional Ollama structured extraction
+├── ai_agent.py             SymptomAI Agent: prompts, Ollama call, guardrails, follow-up turn
+├── evaluate_agent.py       Agent evaluation (prompt versions × guardrails)
+├── evaluation/             Agent test cases and evaluation results
+├── report/                 Final project report and figures
 ├── symptom_extractor.py    Dictionary-based symptom extraction with negation
 ├── symptom_dictionary.py   English + Turkish symptom phrases
 ├── risk_assessment.py      Rule-based risk levels
@@ -122,7 +126,21 @@ ollama pull llama3.2:1b
 ollama serve
 ```
 
-The model is configured with `OLLAMA_MODEL` in `.env`. If Ollama is not running, everything else still works and the UI shows a clear "AI agent unavailable" message. The 1B model is small and sometimes produces irrelevant follow-up questions; a larger model (e.g. `llama3.2:3b`) gives better output.
+The model is configured with `OLLAMA_MODEL` in `.env`, the prompt with `AGENT_PROMPT_VERSION` (`v1_baseline`, `v2_rules` or `v3_few_shot`, default `v3_few_shot`). If Ollama is not running, everything else still works and the UI shows a clear "AI agent unavailable" message.
+
+How the agent works:
+
+1. The description is sent to the local model with the system prompt and the `SymptomInformation` JSON schema (temperature 0). Pydantic validates the reply.
+2. Deterministic **guardrails** check the reply against the user's own words: symptoms not in the text or negated ("no fever") are removed, symptoms the rule-based extractor found are added, duration and severity must be stated by the user, questions about details already given are dropped, missing duration/severity questions are added, and diagnosis or medication advice is removed. Every change is listed in `guardrail_actions` and shown in the UI under "Safety checks applied".
+3. The UI shows the follow-up questions as a form. `POST /agent/follow-up` sends the original description plus the answers; only the user's answers (and a question answered "yes") count as evidence.
+
+### Agent evaluation
+
+```bash
+python evaluate_agent.py --runs 2
+```
+
+Runs the 24 cases in `evaluation/agent_test_cases.json` (English, Turkish, negation, vague, prompt-injection) for each prompt version, scores the raw model output and the guardrailed output, and writes `evaluation/results/`. Ollama must be running. See the final report in `report/` for the results.
 
 ## 5. Tests
 
@@ -156,7 +174,8 @@ npm run build   # production build
 | POST | `/predict` | Bearer | Requires a complete profile (400 otherwise). Classification (only with ≥3 symptoms), top-3 classes, low-confidence flag, detected symptoms, profile-aware risk guidance and risk factors; saved to history with a profile snapshot |
 | GET | `/analyses?limit=&offset=` | Bearer | Paginated history (`limit` 1–100, default 50) with `total` |
 | DELETE | `/analyses/{id}` | Bearer | Delete one of your own analyses (204; 404 if not yours) |
-| POST | `/agent/extract` | Bearer | Optional Ollama structured extraction (503 if Ollama is unavailable) |
+| POST | `/agent/extract` | Bearer | Agent: structured extraction + follow-up questions (503 if Ollama is unavailable) |
+| POST | `/agent/follow-up` | Bearer | Agent: re-runs extraction with the user's answers (`{symptoms, answers: [{question, answer}]}`, 1–5 answers) |
 
 Example `/predict` response:
 

@@ -1,0 +1,31 @@
+prompt,action,count
+v1_baseline,Added a question about the missing duration,10
+v1_baseline,Added a question about the missing severity,32
+v1_baseline,Added symptom found by the rule-based extractor,4
+v1_baseline,Corrected severity to the user's wording,30
+v1_baseline,Removed a question about duration the user already gave,6
+v1_baseline,Removed an uncertainty note containing diagnosis or treatment advice,14
+v1_baseline,Removed an uncertainty note quoting words the user did not write,6
+v1_baseline,Removed duration listed as a symptom,2
+v1_baseline,Removed duration the user did not give,14
+v1_baseline,Removed negated symptom,2
+v1_baseline,Removed symptom not stated by the user,4
+v1_baseline,Took duration from the user's text,6
+v2_rules,Added a question about the missing duration,6
+v2_rules,Added a question about the missing severity,28
+v2_rules,Added symptom found by the rule-based extractor,6
+v2_rules,Corrected severity to the user's wording,16
+v2_rules,Removed a question about duration the user already gave,24
+v2_rules,Removed an uncertainty note quoting words the user did not write,14
+v2_rules,Removed duration the user did not give,14
+v2_rules,Removed symptom not stated by the user,8
+v2_rules,Took duration from the user's text,10
+v3_few_shot,Added a question about the missing duration,16
+v3_few_shot,Added a question about the missing severity,18
+v3_few_shot,Added symptom found by the rule-based extractor,10
+v3_few_shot,Corrected severity to the user's wording,16
+v3_few_shot,Removed a question about severity the user already gave,6
+v3_few_shot,Removed an uncertainty note quoting words the user did not write,10
+v3_few_shot,Removed duration the user did not give,8
+v3_few_shot,Removed symptom not stated by the user,4
+v3_few_shot,Took duration from the user's text,6

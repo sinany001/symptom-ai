@@ -351,6 +351,45 @@ def test_agent_extract_unavailable_returns_503(client, register_and_login):
     assert response.status_code == 503
 
 
+def test_agent_follow_up_success(client, register_and_login):
+    headers = register_and_login()
+    expected = SymptomInformation(
+        symptoms=["cough"],
+        duration="4 days",
+        severity="mild",
+        missing_information=[],
+        follow_up_questions=[],
+        uncertainty_notes=[],
+    )
+    with patch("main.answer_follow_up", return_value=expected) as mocked:
+        response = client.post(
+            "/agent/follow-up",
+            json={
+                "symptoms": "mild cough",
+                "answers": [{"question": "How long?", "answer": " 4 days "}],
+            },
+            headers=headers,
+        )
+    assert response.status_code == 200
+    assert response.json()["duration"] == "4 days"
+    assert mocked.call_args.args[1][0].answer == "4 days"
+
+
+def test_agent_follow_up_validates_answers(client, register_and_login):
+    headers = register_and_login()
+    for answers in [[], [{"question": "How long?", "answer": "   "}]]:
+        response = client.post(
+            "/agent/follow-up",
+            json={"symptoms": "mild cough", "answers": answers},
+            headers=headers,
+        )
+        assert response.status_code == 422
+    assert client.post(
+        "/agent/follow-up",
+        json={"symptoms": "cough", "answers": [{"question": "Q", "answer": "A"}]},
+    ).status_code == 401
+
+
 # ---------- database failure ----------
 
 def test_database_outage_returns_503(client):
