@@ -1,0 +1,18 @@
+# Python 3.11
+# The Stage 5 model was serialized with scikit-learn 1.3.0.
+# Keep scikit-learn and its numerical dependencies compatible with that version.
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+pydantic[email]==2.11.3
+python-dotenv==1.1.0
+joblib==1.4.2
+numpy==1.26.4
+scipy==1.11.4
+pandas==2.2.3
+scikit-learn==1.3.0
+psycopg2-binary==2.9.10
+passlib==1.7.4
+bcrypt==4.0.1
+itsdangerous==2.2.0
+ollama==0.6.0
+pytest==8.3.5

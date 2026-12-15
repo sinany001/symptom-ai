@@ -1,0 +1,40 @@
+label,stage3_count,stage4_count,removed
+Cervical spondylosis,1265,1265,0
+Pneumonia,1259,1164,95
+cystitis,1219,1159,60
+diverticulitis,1214,1148,66
+acute bronchitis,1213,1099,114
+gout,1211,1211,0
+strep throat,1210,1165,45
+eczema,1207,1171,36
+acute pancreatitis,1207,1151,56
+cholecystitis,1204,1152,52
+anxiety,1198,1195,3
+Psoriasis,875,831,44
+urinary tract infection,865,760,105
+Bronchial Asthma,863,798,65
+Common Cold,862,795,67
+drug reaction,861,854,7
+allergy,853,833,20
+depression,830,828,2
+acute sinusitis,828,797,31
+conjunctivitis,825,819,6
+appendicitis,808,740,68
+kidney stone,792,677,115
+Impetigo,573,562,11
+gastritis,527,508,19
+Acne,352,313,39
+gastroesophageal reflux disease,350,348,2
+Migraine,250,247,3
+Varicose Veins,151,151,0
+Dengue,50,50,0
+Typhoid,50,50,0
+peptic ulcer disease,50,50,0
+diabetes,50,50,0
+Fungal infection,50,50,0
+Hypertension,50,50,0
+Chicken pox,49,49,0
+Arthritis,46,46,0
+Malaria,44,44,0
+Dimorphic Hemorrhoids,41,41,0
+Jaundice,38,38,0

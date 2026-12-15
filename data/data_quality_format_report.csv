@@ -1,0 +1,40 @@
+label,dogal_cumle,semptom_listesi,toplam
+Acne,27,325,352
+Arthritis,38,8,46
+Bronchial Asthma,32,831,863
+Cervical spondylosis,8,1257,1265
+Chicken pox,23,26,49
+Common Cold,43,819,862
+Dengue,33,17,50
+Dimorphic Hemorrhoids,34,7,41
+Fungal infection,41,9,50
+Hypertension,6,44,50
+Impetigo,25,548,573
+Jaundice,37,1,38
+Malaria,22,22,44
+Migraine,27,223,250
+Pneumonia,46,1213,1259
+Psoriasis,30,845,875
+Typhoid,18,32,50
+Varicose Veins,29,122,151
+acute bronchitis,0,1213,1213
+acute pancreatitis,2,1205,1207
+acute sinusitis,0,828,828
+allergy,16,837,853
+anxiety,59,1139,1198
+appendicitis,1,807,808
+cholecystitis,6,1198,1204
+conjunctivitis,1,824,825
+cystitis,11,1208,1219
+depression,18,812,830
+diabetes,21,29,50
+diverticulitis,0,1214,1214
+drug reaction,19,842,861
+eczema,36,1171,1207
+gastritis,1,526,527
+gastroesophageal reflux disease,18,332,350
+gout,1,1210,1211
+kidney stone,2,790,792
+peptic ulcer disease,20,30,50
+strep throat,1,1209,1210
+urinary tract infection,33,832,865
